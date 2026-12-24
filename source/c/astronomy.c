@@ -2150,12 +2150,21 @@ static void Planetary(MoonContext *ctx)
 
 int _CalcMoonCount;     /* Undocumented global for performance tuning. */
 
+#ifdef USE_LIBQ
+/* moon_libq.cpp */
+void CalcMoon_libq(double centuries_since_j2000, double *geo_eclip_lon, double *geo_eclip_lat, double *distance_au);
+#endif
+
 static void CalcMoon(
     double centuries_since_j2000,
     double *geo_eclip_lon,      /* (LAMBDA) equinox of date */
     double *geo_eclip_lat,      /* (BETA)   equinox of date */
     double *distance_au)        /* (R) */
 {
+#ifdef USE_LIBQ
+    CalcMoon_libq(centuries_since_j2000, geo_eclip_lon, geo_eclip_lat, distance_au);
+    ++_CalcMoonCount;
+#else
     double lat_seconds;
     MoonContext context;
     MoonContext *ctx = &context;    /* goofy, but makes macros work inside this function */
@@ -2278,6 +2287,7 @@ static void CalcMoon(
     *geo_eclip_lat = lat_seconds * (DEG2RAD / 3600.0);
     *distance_au = (ARC * EARTH_EQUATORIAL_RADIUS_AU) / (0.999953253 * SINPI);
     ++_CalcMoonCount;
+#endif
 }
 
 #undef T
