@@ -23,12 +23,14 @@ The largest error against the same formulas in 50 decimal digits
 | | longitude | latitude | distance | time per call |
 |---|---|---|---|---|
 | C, `double` | 9·10⁻⁶ ″ | 6·10⁻⁷ ″ | 0.7 mm | 0.4 µs |
-| libq | 1·10⁻⁸ ″ | 8·10⁻¹⁰ ″ | 0.01 mm | 166 µs |
+| libq | 1·10⁻⁸ ″ | 8·10⁻¹⁰ ″ | 0.01 mm | 15 µs |
 
 - **The accuracy is of no practical use:** the theory itself is good to a few
   arcseconds. In C the phase of 26 000 turns and its fraction share one `double`.
-- **The time is a real cost.** Most of it is products of two 52-bit numbers, for
-  which libq 0.15.0 has no fast path. The file compiles in about 16 s.
+- **The time is a real cost,** though a tenth of what it was with libq 0.15.0
+  (166 µs): every number has 50 binary digits after the point, so the products
+  take 128 bits, and the sines are correctly rounded. The file compiles in about
+  20 s.
 - **The project's tests.** Of 39 tests that run without further data, 35 pass with
   both, 1210 lunar and 1180 solar eclipses among them. `moon`, `barystate`,
   `lagrange` and `ecliptic` pass with C alone: their limits are the C code's own
@@ -36,6 +38,8 @@ The largest error against the same formulas in 50 decimal digits
   its own last digits.
 
 ## Run
+
+It needs a libq newer than 0.15.0; [`CMakeLists.txt`](CMakeLists.txt) names the commit.
 
 ```bash
 cmake -B build -S source/c/libq -DCMAKE_C_COMPILER=gcc-16 -DCMAKE_CXX_COMPILER=g++-16 \

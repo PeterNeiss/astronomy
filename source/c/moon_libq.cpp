@@ -50,8 +50,7 @@ namespace
 
         friend complex operator*(const complex &a, const complex &b)
         {
-            return {wave{mul<wave>(a.re, b.re) - mul<wave>(a.im, b.im)},
-                    wave{mul<wave>(a.im, b.re) + mul<wave>(a.re, b.im)}};
+            return {wave{a.re * b.re - a.im * b.im}, wave{a.im * b.re + a.re * b.im}};
         }
     };
 
@@ -205,7 +204,7 @@ namespace
 
     using radians = id<"[-1..7] 0x1p-50 [rad] round_half_away">;
     template <class Angle>
-    radians in_radians(Angle a) { return q::value_cast<q::si::radian, radians::rep>(a); }
+    radians in_radians(Angle a) { return q::value_cast<radians>(a); }
 
     struct position
     {
