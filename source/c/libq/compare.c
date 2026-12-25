@@ -13,7 +13,7 @@ int main(int argc, char **argv)
     {
         for (int libq = 0; libq < 2; ++libq)
         {
-            const int count = libq ? 1000 : 100000;
+            const int count = 100000;
             struct timespec start, end;
             double sum = 0;
             clock_gettime(CLOCK_MONOTONIC, &start);
@@ -27,6 +27,14 @@ int main(int argc, char **argv)
                    ((end.tv_sec - start.tv_sec) * 1e6 + (end.tv_nsec - start.tv_nsec) / 1e3) / count, sum);
         }
         return 0;
+    }
+    /* No position for a time that is no number or outside the range: not a wrong one. */
+    static const double outside[] = {50.001, -50.001, 1e300, INFINITY, -INFINITY, NAN};
+    for (int i = 0; i < 6; ++i)
+    {
+        CalcMoon_libq(outside[i], &b[0], &b[1], &b[2]);
+        if (!isnan(b[0]) || !isnan(b[1]) || !isnan(b[2]))
+            return 1;
     }
     for (int i = 0; i <= 400; ++i)
     {

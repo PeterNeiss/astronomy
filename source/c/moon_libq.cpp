@@ -8,7 +8,7 @@
 */
 #include <array>
 #include <cstdint>
-#include <cstdlib>
+#include <limits>
 
 #include <q/id.hpp>
 #include <q/math.hpp>
@@ -31,24 +31,24 @@ namespace
     using q::si::arcsecond;
     using q::units::turn;
 
-    /* Julian centuries since J2000, to 30 nanoseconds. */
-    using centuries = id<"[-50..50] 1e-17 clamp|round_half_away">;
-    using phase = id<"[0..1) 0x1p-50 [tr] wrap|round_half_away">;
-    /* A sine or cosine, and one times a factor near 1. */
-    using wave = id<"[-2..2] 0x1p-50 clamp|round_half_away">;
+    /* Julian centuries since J2000, to a microsecond. (Past 50 the Sun's factor grows out of its range.) */
+    using centuries = id<"[-50..50] 0x1p-52 round_half_away">;
+    using phase = id<"[0..1) 0x1p-44 [tr] wrap|round_half_away">;
+    /* A sine or cosine times a factor near 1, or a product of such. */
+    using wave = id<"[-1.5..1.5] 0x1p-34 clamp|round_half_away">;
     /* A sum of periodic terms. */
     using seconds = id<"[-60000..60000] 0x1p-36 [arcsec] clamp|round_half_away">;
 
     template <class Angle>
-    wave sine(Angle a) { return q::math::sin<per<(1LL << 50)>>(phase{a}, q::round_half_away); }
+    auto sine(Angle a) { return q::math::sin<per<(1LL << 42)>>(phase{a}, q::round_half_away); }
     template <class Angle>
-    wave cosine(Angle a) { return q::math::cos<per<(1LL << 50)>>(phase{a}, q::round_half_away); }
+    auto cosine(Angle a) { return q::math::cos<per<(1LL << 42)>>(phase{a}, q::round_half_away); }
 
     struct complex
     {
         wave re{1}, im{0};
 
-        friend complex operator*(const complex &a, const complex &b)
+        [[gnu::always_inline]] friend inline complex operator*(const complex &a, const complex &b)
         {
             return {wave{a.re * b.re - a.im * b.im}, wave{a.im * b.re + a.re * b.im}};
         }
@@ -57,19 +57,20 @@ namespace
     /* The powers of one argument's rotation. */
     struct harmonics
     {
-        std::array<complex, 7> power;
+        std::array<complex, 13> power; /* from -6 to 6 */
 
-        harmonics(phase argument, wave factor)
+        harmonics(phase argument, wave factor, int most)
         {
             const complex first{mul<wave>(cosine(argument), factor), mul<wave>(sine(argument), factor)};
-            for (std::size_t j = 1; j < power.size(); ++j)
-                power[j] = power[j - 1] * first;
+            complex p = first;
+            for (int j = 1; j <= most; ++j)
+            {
+                power[static_cast<std::size_t>(6 + j)] = p;
+                power[static_cast<std::size_t>(6 - j)] = {p.re, wave{-p.im}};
+                p = p * first;
+            }
         }
-        complex operator[](int j) const
-        {
-            const complex p = power[static_cast<std::size_t>(std::abs(j))];
-            return j < 0 ? complex{p.re, wave{-p.im}} : p;
-        }
+        const complex &operator[](int j) const { return power[static_cast<std::size_t>(6 + j)]; }
     };
 
     /* An amplitude in arcseconds, for the longitude, the argument of latitude,
@@ -189,6 +190,20 @@ namespace
         {    -0.3300,     -0.0400,   0.0000,    0.0000, { 3,  0,  2,  0}},
     };
 
+    /* A sum of the terms, exact: steps of 1/10000 times 2^-34. The amplitudes keep it in its range. */
+    using sum = id<"[-50000..50000] 1/171798691840000 [arcsec] unsafe">;
+    consteval bool sums_fit()
+    {
+        const auto fits = [](auto column, double most = 0)
+        {
+            for (const term &x : solar_terms)
+                most += 1.5 * q::math::abs(x.*column).template to<double>();
+            return most < 50000;
+        };
+        return fits(&term::longitude) && fits(&term::latitude) && fits(&term::factor) && fits(&term::parallax, 3422.7);
+    }
+    static_assert(sums_fit());
+
     using small_amplitude = id<"[-1000..1000] 1/1000 round_half_away">;
     struct node_term
     {
@@ -202,63 +217,79 @@ namespace
         {  10.985, { 0, -1, 1, -2}},
     };
 
-    using radians = id<"[-1..7] 0x1p-50 [rad] round_half_away">;
-    template <class Angle>
-    radians in_radians(Angle a) { return q::value_cast<radians>(a); }
+    /* The constants of the theory on binary steps: a decimal one would make each rounding a division, not a shift.
+       Written with _q they are exact: the nearest double of 1336.85522467 is off by a millionth of an arcsecond in
+       10 centuries. */
+    using epoch = id<"[0..1] 0x1p-48 round_half_away">;
+    using rate = id<"[-1400..1400] 0x1p-48 round_half_away">;
+    using drift = id<"[-1/1024..1/1024] 0x1p-56 round_half_away">;
+    using weight = id<"[-100..100] 0x1p-36 round_half_away">;
+    using slight = id<"[-1/256..1/256] 0x1p-52 round_half_away">;
+
+    using radians = id<"[-1..7] 0x1p-41 [rad] round_half_away">;
 
     struct position
     {
         radians longitude, latitude;
-        id<"[0..0x1p20] 0x1p-30 [km] clamp|round_half_away"> distance;
+        id<"[0..1/2] 0x1p-52 [AU] clamp|round_half_away"> distance;
     };
 
     position moon(centuries t)
     {
-        using square_centuries = id<"[-2500..2500] 1e-15 round_half_away">;
+        using square_centuries = id<"[-2500..2500] 0x1p-40 round_half_away">;
         const square_centuries t2 = mul<square_centuries>(t, t);
-        const auto periodic = [&](auto at_epoch, auto rate) { return sine((at_epoch + rate * t) * turn); };
+        const auto periodic = [t](epoch at, rate per_century) { return sine((at + per_century * t) * turn); };
+        const auto mean = [t, t2](epoch at, rate per_century, drift per_square)
+        { return phase{(at + per_century * t + per_square * t2) * turn}; };
 
         /* Long periods */
-        const wave s1 = periodic(0.19833_q, 0.05611_q);
-        const wave s2 = periodic(0.27869_q, 0.04508_q);
-        const wave s3 = periodic(0.16827_q, -0.36903_q);
-        const wave s4 = periodic(0.34734_q, -5.37261_q);
-        const wave s5 = periodic(0.10498_q, -5.37899_q);
-        const wave s6 = periodic(0.42681_q, -0.41855_q);
-        const wave s7 = periodic(0.14943_q, -5.37511_q);
-        const auto common = 0.31_q * s2 + 14.27_q * s3;
-        const seconds dl0{(0.84_q * s1 + common + 7.26_q * s4 + 0.28_q * s5 + 0.24_q * s6) * arcsecond};
-        const seconds dl{(2.94_q * s1 + common + 9.34_q * s4 + 1.12_q * s5 + 0.83_q * s6) * arcsecond};
-        const seconds dls{(-6.40_q * s1 - 1.89_q * s6) * arcsecond};
-        const seconds df{(0.21_q * s1 + common - 88.70_q * s4 - 15.30_q * s5 + 0.24_q * s6 - 1.86_q * s7) * arcsecond};
-        const id<"[-1..1] 0x1p-60 round_half_away"> dgam{-3332e-9_q * periodic(0.59734_q, -5.37261_q)
-                                                         - 539e-9_q * periodic(0.35498_q, -5.37899_q)
-                                                         - 64e-9_q * periodic(0.39943_q, -5.37511_q)};
+        const auto s1 = periodic(0.19833_q, 0.05611_q);
+        const auto s2 = periodic(0.27869_q, 0.04508_q);
+        const auto s3 = periodic(0.16827_q, -0.36903_q);
+        const auto s4 = periodic(0.34734_q, -5.37261_q);
+        const auto s5 = periodic(0.10498_q, -5.37899_q);
+        const auto s6 = periodic(0.42681_q, -0.41855_q);
+        const auto s7 = periodic(0.14943_q, -5.37511_q);
+        const auto common = weight{0.31_q} * s2 + weight{14.27_q} * s3;
+        const seconds dl0{(weight{0.84_q} * s1 + common + weight{7.26_q} * s4 + weight{0.28_q} * s5
+                           + weight{0.24_q} * s6) * arcsecond};
+        const seconds dl{(weight{2.94_q} * s1 + common + weight{9.34_q} * s4 + weight{1.12_q} * s5
+                          + weight{0.83_q} * s6) * arcsecond};
+        const seconds dls{(weight{-6.40_q} * s1 + weight{-1.89_q} * s6) * arcsecond};
+        const seconds df{(weight{0.21_q} * s1 + common + weight{-88.70_q} * s4 + weight{-15.30_q} * s5
+                          + weight{0.24_q} * s6 + weight{-1.86_q} * s7) * arcsecond};
+        const id<"[-1..1] 0x1p-50 round_half_away"> dgam{slight{-3332e-9_q} * periodic(0.59734_q, -5.37261_q)
+                                                         + slight{-539e-9_q} * periodic(0.35498_q, -5.37899_q)
+                                                         + slight{-64e-9_q} * periodic(0.39943_q, -5.37511_q)};
 
         /* The Moon's mean longitude, and the four arguments */
-        const phase l0{(0.60643382_q + 1336.85522467_q * t - 0.00000313_q * t2) * turn + dl0};
-        const phase l{(0.37489701_q + 1325.55240982_q * t + 0.00002565_q * t2) * turn + dl};
-        const phase ls{(0.99312619_q + 99.99735956_q * t - 0.00000044_q * t2) * turn + dls};
-        const phase f{(0.25909118_q + 1342.22782980_q * t - 0.00000892_q * t2) * turn + df};
-        const phase d{(0.82736186_q + 1236.85308708_q * t - 0.00000397_q * t2) * turn + (dl0 - dls)};
+        const phase l0{mean(0.60643382_q, 1336.85522467_q, -0.00000313_q) + phase{dl0}};
+        const phase l{mean(0.37489701_q, 1325.55240982_q, 0.00002565_q) + phase{dl}};
+        const phase ls{mean(0.99312619_q, 99.99735956_q, -0.00000044_q) + phase{dls}};
+        const phase f{mean(0.25909118_q, 1342.22782980_q, -0.00000892_q) + phase{df}};
+        const phase d{mean(0.82736186_q, 1236.85308708_q, -0.00000397_q) + phase{dl0 - dls}};
         const wave node_factor{1.000002708_q + 139.978_q * dgam};
         const harmonics argument[4] = {
-            {l, wave{1.000002208_q}},
-            {ls, wave{0.997504612_q - 0.002495388_q * t}},
-            {f, node_factor},
-            {d, wave{1_q}},
+            {l, wave{1.000002208_q}, 4},
+            {ls, wave{0.997504612_q - 0.002495388_q * t}, 3},
+            {f, node_factor, 4},
+            {d, wave{1_q}, 6},
         };
+        /* (The first factor as it is: a product with 1 costs as much as any.) */
         const auto product = [&](const std::int8_t (&multiple)[4]) {
-            complex p;
-            for (int k = 0; k < 4; ++k)
+            int k = 0;
+            while (multiple[k] == 0)
+                ++k;
+            complex p = argument[k][multiple[k]];
+            while (++k < 4)
                 if (multiple[k] != 0)
                     p = p * argument[k][multiple[k]];
             return p;
         };
 
         /* Perturbations by the Sun */
-        seconds longitude{0_q * arcsecond}, latitude{0_q * arcsecond}, factor{0_q * arcsecond};
-        seconds parallax{3422.7_q * arcsecond}, node{0_q * arcsecond};
+        sum longitude{0_q * arcsecond}, latitude{0_q * arcsecond}, factor{0_q * arcsecond};
+        sum parallax{3422.7_q * arcsecond}, node{0_q * arcsecond};
         for (const term &x : solar_terms)
         {
             const complex p = product(x.multiple);
@@ -271,25 +302,29 @@ namespace
             node += x.latitude * product(x.multiple).im * arcsecond;
 
         /* Perturbations by the planets */
-        const seconds planets{(0.82_q * periodic(0.7736_q, -62.5512_q) + 0.31_q * periodic(0.0466_q, -125.1025_q)
-                               + 0.35_q * periodic(0.5785_q, -25.1042_q) + 0.66_q * periodic(0.4591_q, 1335.8075_q)
-                               + 0.64_q * periodic(0.3130_q, -91.5680_q) + 1.14_q * periodic(0.1480_q, 1331.2898_q)
-                               + 0.21_q * periodic(0.5918_q, 1056.5859_q) + 0.44_q * periodic(0.5784_q, 1322.8595_q)
-                               + 0.24_q * periodic(0.2275_q, -5.7374_q) + 0.28_q * periodic(0.2965_q, 2.6929_q)
-                               + 0.33_q * periodic(0.3132_q, 6.3368_q))
+        const auto planet = [&](weight amplitude, epoch at, rate per_century)
+        { return amplitude * periodic(at, per_century); };
+        const seconds planets{(planet(0.82_q, 0.7736_q, -62.5512_q) + planet(0.31_q, 0.0466_q, -125.1025_q)
+                               + planet(0.35_q, 0.5785_q, -25.1042_q) + planet(0.66_q, 0.4591_q, 1335.8075_q)
+                               + planet(0.64_q, 0.3130_q, -91.5680_q) + planet(1.14_q, 0.1480_q, 1331.2898_q)
+                               + planet(0.21_q, 0.5918_q, 1056.5859_q) + planet(0.44_q, 0.5784_q, 1322.8595_q)
+                               + planet(0.24_q, 0.2275_q, -5.7374_q) + planet(0.28_q, 0.2965_q, 2.6929_q)
+                               + planet(0.33_q, 0.3132_q, 6.3368_q))
                               * arcsecond};
 
-        const phase s{f + latitude};
-        const seconds inclination{node_factor * (18519.7_q * arcsecond + factor)};
-        const seconds beta{inclination * sine(s) - 6.24_q * sine(s * 3_q) * arcsecond + node};
+        const phase s{f + phase{seconds{latitude}}};
+        const seconds inclination{node_factor * (18519.7_q * arcsecond + seconds{factor})};
+        const seconds beta{inclination * sine(s) - 6.24_q * sine(s * 3_q) * arcsecond + seconds{node}};
 
-        /* The distance from the parallax: the angle that the Earth's radius fills. */
-        using parallax_radians = id<"[0x1p-7..0x1p-5] 0x1p-60 clamp|round_half_away">;
-        const auto angle = q::value_cast<q::si::radian, id<"[-1..1] 0x1p-60 round_half_away">>(parallax);
-        const parallax_radians p{angle.numerical_value_in(q::si::radian)};
-        using distance = decltype(position::distance);
-        return {in_radians(phase{l0 + (longitude + planets)}), in_radians(beta),
-                div<distance>(6378.1366_q * q::si::kilo(q::si::metre), 0.999953253_q * p)};
+        /* The distance from the parallax, the angle that the Earth's radius fills: that radius in AU, over 0.999953253,
+           times a radian in arcseconds. */
+        constexpr id<"[8..9] 0x1p-44 round_half_away"> radius{8.794554404228934_q};
+        using parallax_seconds = id<"[2000..5000] 0x1p-36 clamp|round_half_away">;
+        using au = decltype(position::distance)::rep;
+        using narrow_seconds = id<"[-30000..30000] 0x1p-30 [arcsec] clamp|round_half_away">;
+        return {q::value_cast<radians>(phase{l0 + phase{seconds{longitude} + planets}}),
+                q::value_cast<radians>(narrow_seconds{beta}),
+                div<au>(radius, parallax_seconds{parallax.numerical_value_in(arcsecond)}) * q::units::old_au};
     }
 }
 
@@ -298,9 +333,13 @@ extern "C" void CalcMoon_libq(double centuries_since_j2000, double *geo_eclip_lo
 {
     using q::si::radian;
 
-    /* (A time that is no number counts as J2000.) */
-    const auto t = centuries::try_make(centuries_since_j2000).value_or(0_q);
-    const position p = moon(t);
+    const auto t = centuries::try_make(centuries_since_j2000);
+    if (!t) /* no number, or more than 5000 years from J2000 */
+    {
+        *geo_eclip_lon = *geo_eclip_lat = *distance_au = std::numeric_limits<double>::quiet_NaN();
+        return;
+    }
+    const position p = moon(*t);
 
     *geo_eclip_lon = p.longitude.numerical_value_in(radian).to<double>();
     *geo_eclip_lat = p.latitude.numerical_value_in(radian).to<double>();

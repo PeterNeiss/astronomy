@@ -6,13 +6,17 @@ include(FetchContent)
 FetchContent_Declare(
     libq
     GIT_REPOSITORY https://github.com/PeterNeiss/libq.git
-    GIT_TAG 1513688cd4bc4d7bb6728429c0be9448b6e73d08 # after 0.15.0
+    GIT_TAG 3b77b12172943417bb89836c8271c8efdb0adda2 # after 0.15.0
 )
 FetchContent_MakeAvailable(libq)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 add_library(moon OBJECT ../moon_libq.cpp)
 target_link_libraries(moon PRIVATE libq::libq)
+# The sines are made of fused multiply-adds: without the instruction each is a call into the C library.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+    target_compile_options(moon PRIVATE -mfma)
+endif()
 add_executable(compare compare.c)
 target_link_libraries(compare PRIVATE moon m)
 set_target_properties(compare PROPERTIES LINKER_LANGUAGE CXX)
