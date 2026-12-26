@@ -46,7 +46,7 @@ The largest error against the same formulas in 50 decimal digits
 
 ## Run
 
-It needs a libq newer than 0.15.0; [`CMakeLists.txt`](CMakeLists.txt) names the commit.
+It needs libq 0.16.0, which [`CMakeLists.txt`](CMakeLists.txt) fetches.
 
 ```bash
 cmake -B build -S source/c/libq -DCMAKE_C_COMPILER=gcc-16 -DCMAKE_CXX_COMPILER=g++-16 \
