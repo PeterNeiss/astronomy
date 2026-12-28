@@ -37,7 +37,7 @@ The largest error against the same formulas in 50 decimal digits
 - **Times.** More than 5000 years from J2000 it gives NaN, where the C code computes on.
 - The results are the same bits with every compiler and every option. Those of the C code
   change in 9 of 10 calls with `-mfma`.
-- The file compiles in about 17 s.
+- The file compiles in about 9 s.
 - **The project's tests.** Of 43 tests that run without further data, 39 pass with
   both, 1210 lunar and 1180 solar eclipses among them. `moon`, `barystate`,
   `lagrange` and `ecliptic` pass with C alone: their limits are the C code's own
@@ -46,7 +46,7 @@ The largest error against the same formulas in 50 decimal digits
 
 ## Run
 
-It needs libq 0.16.0, which [`CMakeLists.txt`](CMakeLists.txt) fetches.
+It needs libq 0.18.0, which [`CMakeLists.txt`](CMakeLists.txt) fetches.
 
 ```bash
 cmake -B build -S source/c/libq -DCMAKE_C_COMPILER=gcc-16 -DCMAKE_CXX_COMPILER=g++-16 \
