@@ -6,7 +6,7 @@ include(FetchContent)
 FetchContent_Declare(
     libq
     GIT_REPOSITORY https://github.com/PeterNeiss/libq.git
-    GIT_TAG v0.18.0
+    GIT_TAG v0.19.0
 )
 FetchContent_MakeAvailable(libq)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
